@@ -9,4 +9,8 @@ export interface Settings {
   fps: number;
   bitrate: number;
   audioBitrate: number;
+  /** FPS Boost: buat frame sisipan (interpolasi) bila FPS target > FPS sumber. */
+  fpsBoost: boolean;
+  /** Resolution Enhancement: upscale bicubic + penajaman adaptif. */
+  enhance: boolean;
 }
