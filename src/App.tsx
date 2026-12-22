@@ -4,9 +4,13 @@ import {
   Gauge, Image as ImageIcon, LoaderCircle, LockKeyhole, Menu, Play,
   Settings2, ShieldCheck, Sparkles, UploadCloud, Video, X, Zap,
 } from 'lucide-react';
-import { convertVideo, detectFormatSupport, formatBytes, formatDuration, type ConversionStats } from './format';
+import { convertVideo, formatBytes, formatDuration, isFormatSupported } from './format';
 import type { OutputFormat, Preset, Settings } from './types';
 
+/** Pakai MP4 bila browser bisa merekamnya, jika tidak jatuh ke WebM. */
+function resolveFormat(format: OutputFormat): OutputFormat {
+  return isFormatSupported(format) ? format : 'webm';
+}
 
 const initialSettings: Settings = {
   preset: 'tiktok',
@@ -16,8 +20,6 @@ const initialSettings: Settings = {
   fps: 30,
   bitrate: 8,
   audioBitrate: 192,
-  fpsBoost: true,
-  enhance: true,
 };
 
 const presets: { id: Preset; title: string; subtitle: string; settings: Partial<Settings> }[] = [
@@ -32,7 +34,7 @@ function App() {
   const [dragging, setDragging] = useState(false);
   const [progress, setProgress] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ url: string; name: string; size: number; originalSize: number; stats: ConversionStats } | null>(null);
+  const [result, setResult] = useState<{ url: string; name: string; size: number; originalSize: number } | null>(null);
   const [error, setError] = useState('');
   const [duration, setDuration] = useState(0);
   const [videoSize, setVideoSize] = useState<{ width: number; height: number } | null>(null);
@@ -43,17 +45,10 @@ function App() {
   const fileInput = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const [formatSupport, setFormatSupport] = useState<Record<OutputFormat, boolean>>({ mp4: true, webm: true });
+  const formatSupport = useMemo(() => ({ mp4: isFormatSupported('mp4'), webm: isFormatSupported('webm') }), []);
 
-  /** Pakai MP4 bila browser bisa membuatnya, jika tidak jatuh ke WebM. */
-  const resolveFormat = (format: OutputFormat): OutputFormat => (formatSupport[format] ? format : 'webm');
-
-  // Cek sekali saat halaman dibuka: codec apa yang bisa di-encode browser ini.
   useEffect(() => {
-    detectFormatSupport().then((support) => {
-      setFormatSupport(support);
-      setSettings((current) => ({ ...current, format: support[current.format] ? current.format : 'webm' }));
-    });
+    setSettings((current) => ({ ...current, format: resolveFormat(current.format) }));
   }, []);
 
   const estimatedSize = useMemo(() => {
@@ -126,7 +121,6 @@ function App() {
         name: `${base}-framelite.${converted.extension}`,
         size: converted.blob.size,
         originalSize: file.size,
-        stats: converted.stats,
       });
       setProgress(1);
     } catch (e) {
@@ -324,16 +318,6 @@ function App() {
                       </select>
                     </label>
                   </div>
-                  <div className="toggle-list">
-                    <label className="toggle-row">
-                      <input type="checkbox" checked={settings.fpsBoost} onChange={(e) => setSettings({ ...settings, fpsBoost: e.target.checked })} />
-                      <span><strong>FPS Boost</strong><small>Sisipkan frame baru (interpolasi) bila FPS target lebih tinggi dari video asli, mis. 30 → 60 atau 60 → 120.</small></span>
-                    </label>
-                    <label className="toggle-row">
-                      <input type="checkbox" checked={settings.enhance} onChange={(e) => setSettings({ ...settings, enhance: e.target.checked })} />
-                      <span><strong>Resolution Enhancement</strong><small>Perbesar dengan interpolasi bicubic + penajaman adaptif, mis. 480p → 1080p.</small></span>
-                    </label>
-                  </div>
                   <div className="slider-field">
                     <div className="slider-label"><label htmlFor="bitrate">Video bitrate</label><strong>{settings.bitrate} Mbps</strong></div>
                     <input id="bitrate" type="range" min="1" max="50" step="0.5" value={settings.bitrate} onChange={(e) => setSettings({ ...settings, bitrate: Number(e.target.value), preset: 'custom' })} />
@@ -345,7 +329,7 @@ function App() {
                   </button>
                   {busy && <div className="progress-track"><div className="progress-fill" style={{ width: `${Math.round(progress * 100)}%` }} /></div>}
                   {busy && <button className="text-button cancel-button" onClick={cancelConversion}>Batalkan proses</button>}
-                  <small className="realtime-note">Diproses dengan WebCodecs + WebGL bawaan browser. Setiap frame diberi waktu tepat, jadi FPS dan resolusi hasil selalu sesuai pilihan. Biarkan tab ini tetap terbuka dan terlihat selama proses.</small>
+                  <small className="realtime-note">Kompresi memakai encoder bawaan browser dan berjalan real-time (video 1 menit ≈ 1 menit). Biarkan tab ini tetap terbuka dan terlihat selama proses.</small>
                 </div>
               )}
 
@@ -358,12 +342,6 @@ function App() {
                     <div><small>Ukuran awal</small><strong>{formatBytes(result.originalSize)}</strong></div>
                     <div><small>Ukuran hasil</small><strong>{formatBytes(result.size)}</strong></div>
                     <div><small>Perubahan ukuran</small><strong className={result.size < result.originalSize ? 'positive' : ''}>{sizeChange < 0 ? `${sizeChange.toFixed(1)}%` : `+${sizeChange.toFixed(1)}%`}</strong></div>
-                  </div>
-                  <div className="result-specs">
-                    <span>{result.stats.sourceWidth}×{result.stats.sourceHeight}{result.stats.sourceFps ? ` · ${result.stats.sourceFps} FPS` : ''}</span>
-                    <span className="arrow">→</span>
-                    <strong>{result.stats.width}×{result.stats.height} · {result.stats.fps} FPS</strong>
-                    <small>{result.stats.outputFrames} frame{result.stats.interpolatedFrames > 0 ? `, ${result.stats.interpolatedFrames} hasil interpolasi` : ''} · {result.stats.videoCodec.startsWith('avc1') ? 'H.264' : result.stats.videoCodec.startsWith('vp8') ? 'VP8' : 'VP9'}{result.stats.audioCodec ? ` + ${result.stats.audioCodec.toUpperCase()}` : ''}</small>
                   </div>
                   <button className="primary-button download-button" onClick={downloadResult}><ArrowDownToLine size={18} /> Download {result.name}</button>
                   {result.size >= result.originalSize && <small className="result-note">Ukuran hasil lebih besar. Coba turunkan bitrate atau resolusi.</small>}
